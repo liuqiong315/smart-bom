@@ -1,0 +1,21 @@
+# Web框架
+fastapi>=0.109.0
+uvicorn>=0.27.0
+python-multipart>=0.0.6
+pydantic>=2.5.0
+
+# 数据库 (SQLite内置，无需额外驱动)
+sqlalchemy>=2.0.0
+
+# AI服务 (阿里云百炼)
+openai>=1.10.0
+
+# 文件处理
+pymupdf>=1.23.0
+openpyxl>=3.1.0
+
+# HTTP客户端
+httpx[socks]>=0.26.0
+
+# 配置
+python-dotenv>=1.0.0

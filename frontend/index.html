@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BOM清单管理系统</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://unpkg.com/axios/dist/axios.min.js"></script>
+    <style>
+        [v-cloak] { display: none; }
+        .dropzone { transition: all 0.3s ease; }
+        .dropzone.dragover { border-color: #4F46E5; background-color: #EEF2FF; }
+
+        /* 进度动画 */
+        @keyframes pulse-ring {
+            0% { transform: scale(0.8); opacity: 1; }
+            100% { transform: scale(1.3); opacity: 0; }
+        }
+        .pulse-ring::before {
+            content: '';
+            position: absolute;
+            inset: -4px;
+            border-radius: 50%;
+            border: 2px solid currentColor;
+            animation: pulse-ring 1.5s ease-out infinite;
+        }
+
+        @keyframes scan-line {
+            0% { top: 0; }
+            100% { top: 100%; }
+        }
+        .scan-line {
+            position: absolute;
+            left: 0;
+            right: 0;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, #4F46E5, transparent);
+            animation: scan-line 2s ease-in-out infinite;
+        }
+
+        /* 打字机效果 */
+        @keyframes typing {
+            from { width: 0; }
+            to { width: 100%; }
+        }
+        .typing-text {
+            overflow: hidden;
+            white-space: nowrap;
+            animation: typing 0.5s steps(20);
+        }
+
+        /* 流动边框 */
+        @keyframes border-flow {
+            0% { background-position: 0% 50%; }
+            100% { background-position: 200% 50%; }
+        }
+        .flow-border {
+            background: linear-gradient(90deg, #4F46E5, #7C3AED, #4F46E5);
+            background-size: 200% 100%;
+            animation: border-flow 2s linear infinite;
+        }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+    <div id="app" v-cloak>
+        <!-- 头部 -->
+        <header class="bg-white shadow-sm border-b">
+            <div class="max-w-7xl mx-auto px-4 py-4 flex justify-between items-center">
+                <h1 class="text-xl font-bold text-gray-800">📦 BOM清单管理系统</h1>
+                <div class="flex items-center space-x-4">
+                    <!-- STEP服务状态 -->
+                    <div class="flex items-center text-sm">
+                        <span class="mr-2">STEP:</span>
+                        <span v-if="stepStatus.loading" class="text-gray-500">检测中...</span>
+                        <span v-else-if="stepStatus.available" class="text-green-600 flex items-center">
+                            <span class="w-2 h-2 bg-green-500 rounded-full mr-1 animate-pulse"></span>
+                            {{ stepStatus.mode === 'local' ? '本地' : '服务' }}
+                        </span>
+                        <span v-else class="text-gray-400 flex items-center">
+                            <span class="w-2 h-2 bg-gray-300 rounded-full mr-1"></span>
+                            离线
+                        </span>
+                    </div>
+                    <!-- CATIA状态指示器 -->
+                    <div class="flex items-center text-sm">
+                        <span class="mr-2">CATIA:</span>
+                        <span v-if="catiaStatus.loading" class="text-gray-500">检测中...</span>
+                        <span v-else-if="catiaStatus.connected" class="text-green-600 flex items-center">
+                            <span class="w-2 h-2 bg-green-500 rounded-full mr-1 animate-pulse"></span>
+                            已连接
+                        </span>
+                        <span v-else class="text-gray-400 flex items-center">
+                            <span class="w-2 h-2 bg-gray-300 rounded-full mr-1"></span>
+                            离线
+                        </span>
+                        <button
+                            @click="checkStatus"
+                            class="ml-2 text-xs text-indigo-500 hover:text-indigo-700"
+                            title="刷新状态"
+                        >🔄</button>
+                    </div>
+                    <div class="text-sm text-gray-500">Qwen AI 智能识别</div>
+                </div>
+            </div>
+        </header>
+
+        <main class="max-w-7xl mx-auto px-4 py-6">
+            <!-- 上传区域 -->
+            <div v-if="!currentProject && !processing.active" class="mb-8">
+                <div
+                    class="dropzone border-2 border-dashed border-gray-300 rounded-xl p-12 text-center cursor-pointer hover:border-indigo-400 bg-white"
+                    :class="{ 'dragover': isDragging }"
+                    @dragover.prevent="isDragging = true"
+                    @dragleave="isDragging = false"
+                    @drop.prevent="handleDrop"
+                >
+                    <div class="text-5xl mb-4">📂</div>
+                    <p class="text-lg text-gray-600 mb-2">拖拽文件到此处，或点击下方按钮选择</p>
+                    <p class="text-sm text-gray-400 mb-4">支持 .SLDPRT, .SLDASM, .PDF 文件</p>
+                    <div class="flex justify-center space-x-4">
+                        <button
+                            @click.stop="$refs.fileInput.click()"
+                            class="px-4 py-2 bg-indigo-500 text-white rounded-lg hover:bg-indigo-600"
+                        >
+                            📁 选择文件夹
+                        </button>
+                        <button
+                            @click.stop="$refs.fileInputMultiple.click()"
+                            class="px-4 py-2 bg-gray-500 text-white rounded-lg hover:bg-gray-600"
+                        >
+                            📄 选择文件
+                        </button>
+                    </div>
+                    <input
+                        type="file"
+                        ref="fileInput"
+                        multiple
+                        webkitdirectory
+                        class="hidden"
+                        @change="handleFileSelect"
+                    >
+                    <input
+                        type="file"
+                        ref="fileInputMultiple"
+                        multiple
+                        class="hidden"
+                        @change="handleFileSelect"
+                        accept=".sldprt,.sldasm,.pdf,.SLDPRT,.SLDASM,.PDF"
+                    >
+                </div>
+            </div>
+
+            <!-- ============================================ -->
+            <!-- 可视化处理进度面板 -->
+            <!-- ============================================ -->
+            <div v-if="processing.active" class="mb-8">
+                <div class="bg-white rounded-xl shadow-lg overflow-hidden">
+                    <!-- 标题栏 -->
+                    <div class="flow-border p-1">
+                        <div class="bg-white px-6 py-4">
+                            <h2 class="text-lg font-bold text-gray-800 flex items-center">
+                                <span class="relative mr-3">
+                                    <span class="text-2xl">🤖</span>
+                                    <span class="pulse-ring absolute inset-0 text-indigo-500"></span>
+                                </span>
+                                AI智能分析中
+                            </h2>
+                        </div>
+                    </div>
+
+                    <!-- 处理步骤 -->
+                    <div class="p-6">
+                        <!-- 步骤列表 -->
+                        <div class="space-y-4">
+                            <!-- 步骤1: 文件上传 -->
+                            <div class="flex items-start space-x-4">
+                                <div class="flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center"
+                                     :class="getStepClass(1)">
+                                    <span v-if="processing.currentStep > 1">✓</span>
+                                    <span v-else-if="processing.currentStep === 1" class="animate-spin">◌</span>
+                                    <span v-else>1</span>
+                                </div>
+                                <div class="flex-1">
+                                    <h3 class="font-medium" :class="processing.currentStep >= 1 ? 'text-gray-800' : 'text-gray-400'">
+                                        文件上传
+                                    </h3>
+                                    <p class="text-sm text-gray-500">{{ processing.files.total }} 个文件</p>
+                                    <div v-if="processing.currentStep === 1" class="mt-2">
+                                        <div class="bg-gray-200 rounded-full h-2 overflow-hidden">
+                                            <div class="bg-indigo-500 h-full transition-all duration-300"
+                                                 :style="{ width: processing.files.progress + '%' }"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- 步骤2: STEP尺寸分析 -->
+                            <div class="flex items-start space-x-4">
+                                <div class="flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center"
+                                     :class="getStepClass(2)">
+                                    <span v-if="processing.currentStep > 2">✓</span>
+                                    <span v-else-if="processing.currentStep === 2" class="animate-spin">◌</span>
+                                    <span v-else>2</span>
+                                </div>
+                                <div class="flex-1">
+                                    <h3 class="font-medium" :class="processing.currentStep >= 2 ? 'text-gray-800' : 'text-gray-400'">
+                                        📐 尺寸分析
+                                        <span class="text-xs text-gray-400">(STEP)</span>
+                                    </h3>
+                                    <div v-if="processing.currentStep === 2" class="mt-2 space-y-2">
+                                        <!-- STEP文件 -->
+                                        <div v-for="(file, idx) in processing.step?.files || []" :key="'step-'+idx"
+                                             class="flex items-center text-sm">
+                                            <span class="w-4 h-4 mr-2">
+                                                <span v-if="file.status === 'done'" class="text-green-500">✓</span>
+                                                <span v-else-if="file.status === 'processing'" class="animate-spin text-indigo-500">◌</span>
+                                                <span v-else class="text-gray-300">○</span>
+                                            </span>
+                                            <span :class="file.status === 'processing' ? 'text-indigo-600 font-medium' : ''">
+                                                {{ file.name }}
+                                            </span>
+                                            <span v-if="file.status === 'done'" class="ml-2 text-green-600 text-xs">
+                                                {{ file.result }}
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- 步骤3: PDF图纸分析 -->
+                            <div class="flex items-start space-x-4">
+                                <div class="flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center"
+                                     :class="getStepClass(3)">
+                                    <span v-if="processing.currentStep > 3">✓</span>
+                                    <span v-else-if="processing.currentStep === 3" class="animate-spin">◌</span>
+                                    <span v-else>3</span>
+                                </div>
+                                <div class="flex-1">
+                                    <h3 class="font-medium" :class="processing.currentStep >= 3 ? 'text-gray-800' : 'text-gray-400'">
+                                        AI 图纸识别
+                                    </h3>
+
+                                    <!-- PDF分析可视化 -->
+                                    <div v-if="processing.currentStep === 3" class="mt-3 space-y-3">
+                                        <div v-for="(pdf, idx) in processing.pdf.files" :key="idx"
+                                             class="bg-gray-50 rounded-lg p-3">
+                                            <div class="flex items-center justify-between mb-2">
+                                                <span class="font-medium text-sm">{{ pdf.name }}</span>
+                                                <span class="text-xs px-2 py-1 rounded"
+                                                      :class="{
+                                                          'bg-yellow-100 text-yellow-700': pdf.status === 'converting',
+                                                          'bg-blue-100 text-blue-700': pdf.status === 'analyzing',
+                                                          'bg-green-100 text-green-700': pdf.status === 'done',
+                                                          'bg-gray-100 text-gray-500': pdf.status === 'pending'
+                                                      }">
+                                                    {{ getStatusText(pdf.status) }}
+                                                </span>
+                                            </div>
+
+                                            <!-- 图纸预览和分析动画 -->
+                                            <div v-if="pdf.status === 'analyzing'" class="relative">
+                                                <div class="bg-gray-200 rounded h-32 flex items-center justify-center overflow-hidden relative">
+                                                    <div class="text-4xl opacity-30">📄</div>
+                                                    <div class="scan-line"></div>
+                                                </div>
+                                                <div class="mt-2 text-xs text-gray-500 space-y-1">
+                                                    <p class="typing-text">🔍 正在识别标题栏...</p>
+                                                    <p v-if="pdf.progress > 30" class="typing-text">📐 正在提取尺寸标注...</p>
+                                                    <p v-if="pdf.progress > 60" class="typing-text">🏭 正在识别材料信息...</p>
+                                                </div>
+                                            </div>
+
+                                            <!-- 提取结果 -->
+                                            <div v-if="pdf.status === 'done' && pdf.result"
+                                                 class="mt-2 grid grid-cols-2 gap-2 text-xs">
+                                                <div v-if="pdf.result.material" class="bg-white rounded px-2 py-1">
+                                                    <span class="text-gray-500">材料:</span>
+                                                    <span class="ml-1 font-medium">{{ pdf.result.material }}</span>
+                                                </div>
+                                                <div v-if="pdf.result.surface_treatment" class="bg-white rounded px-2 py-1">
+                                                    <span class="text-gray-500">表处:</span>
+                                                    <span class="ml-1 font-medium">{{ pdf.result.surface_treatment }}</span>
+                                                </div>
+                                                <div v-if="pdf.result.weight" class="bg-white rounded px-2 py-1">
+                                                    <span class="text-gray-500">重量:</span>
+                                                    <span class="ml-1 font-medium">{{ pdf.result.weight }}kg</span>
+                                                </div>
+                                                <div v-if="pdf.result.length" class="bg-white rounded px-2 py-1">
+                                                    <span class="text-gray-500">尺寸:</span>
+                                                    <span class="ml-1 font-medium">
+                                                        {{ pdf.result.length }}×{{ pdf.result.width }}×{{ pdf.result.height }}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- 步骤4: 生成BOM -->
+                            <div class="flex items-start space-x-4">
+                                <div class="flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center"
+                                     :class="getStepClass(4)">
+                                    <span v-if="processing.currentStep > 4">✓</span>
+                                    <span v-else-if="processing.currentStep === 4" class="animate-spin">◌</span>
+                                    <span v-else>4</span>
+                                </div>
+                                <div class="flex-1">
+                                    <h3 class="font-medium" :class="processing.currentStep >= 4 ? 'text-gray-800' : 'text-gray-400'">
+                                        生成BOM清单
+                                    </h3>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- AI对话气泡 -->
+                        <div v-if="processing.aiMessage" class="mt-6 bg-indigo-50 rounded-lg p-4">
+                            <div class="flex items-start space-x-3">
+                                <div class="text-2xl">🤖</div>
+                                <div class="flex-1">
+                                    <p class="text-sm text-indigo-800">{{ processing.aiMessage }}</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 项目详情 -->
+            <div v-if="currentProject" class="space-y-6">
+                <!-- 项目信息栏 -->
+                <div class="bg-white rounded-xl shadow-sm p-6">
+                    <div class="flex justify-between items-start">
+                        <div>
+                            <!-- 项目名称（可编辑） -->
+                            <div class="flex items-center space-x-2">
+                                <h2 v-if="!editingName" class="text-2xl font-bold text-gray-800">{{ currentProject.name }}</h2>
+                                <input
+                                    v-else
+                                    v-model="editNameValue"
+                                    @keyup.enter="saveProjectName"
+                                    @keyup.escape="cancelEditName"
+                                    class="text-2xl font-bold text-gray-800 border-b-2 border-indigo-500 outline-none bg-transparent"
+                                    ref="nameInput"
+                                >
+                                <button
+                                    v-if="!editingName"
+                                    @click="startEditName"
+                                    class="text-gray-400 hover:text-indigo-500 text-sm"
+                                    title="编辑项目名称"
+                                >✏️</button>
+                                <button
+                                    v-if="editingName"
+                                    @click="saveProjectName"
+                                    class="text-green-500 hover:text-green-700 text-sm"
+                                    title="保存"
+                                >✓</button>
+                                <button
+                                    v-if="editingName"
+                                    @click="cancelEditName"
+                                    class="text-red-500 hover:text-red-700 text-sm"
+                                    title="取消"
+                                >✕</button>
+                            </div>
+                            <p class="text-sm text-gray-500 mt-1">创建于 {{ formatDate(currentProject.created_at) }}</p>
+                        </div>
+                        <div class="flex space-x-3">
+                            <!-- CATIA提取按钮 -->
+                            <button
+                                v-if="catiaStatus.connected"
+                                @click="extractWithCatia"
+                                :disabled="catiaExtracting"
+                                class="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:opacity-50 flex items-center"
+                            >
+                                <span v-if="catiaExtracting" class="animate-spin mr-2">⏳</span>
+                                🔧 CATIA提取尺寸
+                            </button>
+                            <button
+                                @click="exportExcel"
+                                class="px-4 py-2 bg-indigo-500 text-white rounded-lg hover:bg-indigo-600 flex items-center"
+                            >
+                                📥 导出Excel
+                            </button>
+                            <button
+                                @click="currentProject = null"
+                                class="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200"
+                            >
+                                ✕ 关闭
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 汇总信息 -->
+                    <div class="mt-6 grid grid-cols-4 gap-4">
+                        <div class="bg-blue-50 rounded-lg p-4">
+                            <div class="text-2xl font-bold text-blue-600">{{ partsCount }}</div>
+                            <div class="text-sm text-gray-500">零件数量</div>
+                        </div>
+                        <div class="bg-green-50 rounded-lg p-4">
+                            <div class="text-2xl font-bold text-green-600">{{ totalWeight.toFixed(3) }} kg</div>
+                            <div class="text-sm text-gray-500">总重量</div>
+                        </div>
+                        <div class="bg-purple-50 rounded-lg p-4">
+                            <div class="text-2xl font-bold text-purple-600">{{ totalArea.toFixed(4) }} m²</div>
+                            <div class="text-sm text-gray-500">总面积</div>
+                        </div>
+                        <div class="bg-orange-50 rounded-lg p-4">
+                            <div class="text-2xl font-bold text-orange-600">¥{{ (currentProject.total_cost || 0).toFixed(2) }}</div>
+                            <div class="text-sm text-gray-500">总成本</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 零件列表 -->
+                <div class="bg-white rounded-xl shadow-sm overflow-hidden">
+                    <div class="px-6 py-4 border-b bg-gray-50">
+                        <h3 class="font-semibold text-gray-700">📋 零件清单</h3>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full">
+                            <thead class="bg-gray-50 text-left text-sm text-gray-500">
+                                <tr>
+                                    <th class="px-4 py-3 font-medium">图号</th>
+                                    <th class="px-4 py-3 font-medium">材料</th>
+                                    <th class="px-4 py-3 font-medium">表面处理</th>
+                                    <th class="px-4 py-3 font-medium">数量</th>
+                                    <th class="px-4 py-3 font-medium">重量(kg)</th>
+                                    <th class="px-4 py-3 font-medium">尺寸(mm)</th>
+                                    <th class="px-4 py-3 font-medium">面积(m²)</th>
+                                    <th class="px-4 py-3 font-medium">单件成本</th>
+                                    <th class="px-4 py-3 font-medium">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y">
+                                <tr
+                                    v-for="(part, index) in currentProject.parts"
+                                    :key="part.part_number"
+                                    :class="part.is_assembly ? 'bg-green-50 font-semibold' : 'hover:bg-gray-50'"
+                                >
+                                    <td class="px-4 py-3">
+                                        <span v-if="part.is_assembly">🔧</span>
+                                        {{ part.part_number }}
+                                    </td>
+                                    <td class="px-4 py-3">
+                                        <input
+                                            v-if="!part.is_assembly"
+                                            v-model="part.material"
+                                            class="w-40 px-2 py-1 border rounded text-sm"
+                                            placeholder="-"
+                                            :title="part.material"
+                                        >
+                                    </td>
+                                    <td class="px-4 py-3">
+                                        <input
+                                            v-if="!part.is_assembly"
+                                            v-model="part.surface_treatment"
+                                            class="w-24 px-2 py-1 border rounded text-sm"
+                                            placeholder="-"
+                                        >
+                                    </td>
+                                    <td class="px-4 py-3">
+                                        <input
+                                            v-if="!part.is_assembly"
+                                            v-model.number="part.quantity"
+                                            type="number"
+                                            class="w-16 px-2 py-1 border rounded text-sm text-center"
+                                        >
+                                        <span v-else>{{ part.quantity }}</span>
+                                    </td>
+                                    <td class="px-4 py-3">
+                                        <input
+                                            v-if="!part.is_assembly"
+                                            v-model.number="part.weight"
+                                            type="number"
+                                            step="0.0001"
+                                            class="w-20 px-2 py-1 border rounded text-sm"
+                                            placeholder="-"
+                                        >
+                                    </td>
+                                    <td class="px-4 py-3">
+                                        <div v-if="!part.is_assembly" class="flex space-x-1">
+                                            <input v-model.number="part.length" type="number" class="w-14 px-1 py-1 border rounded text-sm" placeholder="长" @change="autoFillArea(part)">
+                                            <span class="text-gray-400">×</span>
+                                            <input v-model.number="part.width" type="number" class="w-14 px-1 py-1 border rounded text-sm" placeholder="宽" @change="autoFillArea(part)">
+                                            <span class="text-gray-400">×</span>
+                                            <input v-model.number="part.height" type="number" class="w-14 px-1 py-1 border rounded text-sm" placeholder="高" @change="autoFillArea(part)">
+                                        </div>
+                                    </td>
+                                    <td class="px-4 py-3">
+                                        <span v-if="!part.is_assembly" class="text-sm">
+                                            <span v-if="getPartArea(part)" class="text-purple-600">
+                                                {{ getPartArea(part).toFixed(4) }}
+                                            </span>
+                                            <span v-else class="text-gray-400">-</span>
+                                        </span>
+                                    </td>
+                                    <td class="px-4 py-3">
+                                        <span v-if="part.total_cost" class="text-green-600 font-medium">
+                                            ¥{{ part.total_cost.toFixed(2) }}
+                                        </span>
+                                        <span v-else class="text-gray-400">-</span>
+                                    </td>
+                                    <td class="px-4 py-3">
+                                        <button
+                                            v-if="!part.is_assembly"
+                                            @click="savePart(index)"
+                                            class="text-sm text-indigo-500 hover:text-indigo-700"
+                                        >
+                                            保存
+                                        </button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- 成本明细 -->
+                <div v-if="currentProject.total_cost" class="bg-white rounded-xl shadow-sm overflow-hidden">
+                    <div class="px-6 py-4 border-b bg-gray-50">
+                        <h3 class="font-semibold text-gray-700">💰 成本明细</h3>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full">
+                            <thead class="bg-gray-50 text-left text-sm text-gray-500">
+                                <tr>
+                                    <th class="px-4 py-3 font-medium">图号</th>
+                                    <th class="px-4 py-3 font-medium">材料成本</th>
+                                    <th class="px-4 py-3 font-medium">表面处理</th>
+                                    <th class="px-4 py-3 font-medium">加工费</th>
+                                    <th class="px-4 py-3 font-medium">单件成本</th>
+                                    <th class="px-4 py-3 font-medium">数量</th>
+                                    <th class="px-4 py-3 font-medium">总成本</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y">
+                                <tr
+                                    v-for="part in currentProject.parts.filter(p => !p.is_assembly)"
+                                    :key="part.part_number"
+                                    class="hover:bg-gray-50"
+                                >
+                                    <td class="px-4 py-3">{{ part.part_number }}</td>
+                                    <td class="px-4 py-3">¥{{ (part.material_cost || 0).toFixed(2) }}</td>
+                                    <td class="px-4 py-3">¥{{ (part.surface_cost || 0).toFixed(2) }}</td>
+                                    <td class="px-4 py-3">¥{{ (part.machining_cost || 0).toFixed(2) }}</td>
+                                    <td class="px-4 py-3 font-medium">¥{{ (part.total_cost || 0).toFixed(2) }}</td>
+                                    <td class="px-4 py-3">{{ part.quantity }}</td>
+                                    <td class="px-4 py-3 font-medium text-green-600">
+                                        ¥{{ ((part.total_cost || 0) * (part.quantity || 1)).toFixed(2) }}
+                                    </td>
+                                </tr>
+                                <tr class="bg-green-50 font-bold">
+                                    <td class="px-4 py-3" colspan="6">合计</td>
+                                    <td class="px-4 py-3 text-green-600">¥{{ (currentProject.total_cost || 0).toFixed(2) }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 历史记录 -->
+            <div v-if="!currentProject && !processing.active && projects.length > 0" class="mt-8">
+                <h3 class="text-lg font-semibold text-gray-700 mb-4">📜 历史项目</h3>
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <div
+                        v-for="project in projects"
+                        :key="project.id"
+                        class="bg-white rounded-lg shadow-sm p-4 cursor-pointer hover:shadow-md transition-shadow"
+                        @click="loadProject(project.id)"
+                    >
+                        <div class="flex justify-between items-start">
+                            <div>
+                                <h4 class="font-semibold text-gray-800">{{ project.name }}</h4>
+                                <p class="text-sm text-gray-500 mt-1">{{ formatDate(project.created_at) }}</p>
+                                <p class="text-sm text-gray-400 mt-2">{{ project.parts.length }} 个零件</p>
+                            </div>
+                            <button
+                                @click.stop="deleteProject(project.id)"
+                                class="text-gray-400 hover:text-red-500"
+                            >
+                                🗑️
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        // 自动检测API地址（支持同源和跨域）
+        const API_BASE = window.location.origin.includes('localhost:8000')
+            ? window.location.origin
+            : 'http://localhost:8000';
+
+        const app = Vue.createApp({
+            data() {
+                return {
+                    projects: [],
+                    currentProject: null,
+                    isDragging: false,
+                    stepStatus: {
+                        loading: true,
+                        available: false,
+                        mode: ''
+                    },
+                    catiaStatus: {
+                        loading: true,
+                        connected: false,
+                        serviceUrl: ''
+                    },
+                    catiaExtracting: false,
+                    editingName: false,
+                    editNameValue: '',
+                    // 处理进度可视化
+                    processing: {
+                        active: false,
+                        currentStep: 0,  // 1=上传, 2=STEP, 3=PDF, 4=生成
+                        aiMessage: '',
+                        files: {
+                            total: 0,
+                            progress: 0
+                        },
+                        pdf: {
+                            files: []
+                        }
+                    }
+                }
+            },
+            computed: {
+                partsCount() {
+                    if (!this.currentProject) return 0;
+                    return this.currentProject.parts.filter(p => !p.is_assembly).length;
+                },
+                totalWeight() {
+                    if (!this.currentProject) return 0;
+                    return this.currentProject.parts
+                        .filter(p => !p.is_assembly)
+                        .reduce((sum, p) => sum + (p.weight || 0) * (p.quantity || 1), 0);
+                },
+                totalArea() {
+                    if (!this.currentProject) return 0;
+                    return this.currentProject.parts
+                        .filter(p => !p.is_assembly)
+                        .reduce((sum, p) => {
+                            // 如果有面积就用，否则根据尺寸计算
+                            let area = p.area || 0;
+                            if (!area && p.length && p.width && p.height) {
+                                area = this.calculateArea(p.length, p.width, p.height);
+                            }
+                            return sum + area * (p.quantity || 1);
+                        }, 0);
+                }
+            },
+            mounted() {
+                this.loadProjects();
+                this.checkStatus();
+            },
+            methods: {
+                getStepClass(step) {
+                    if (this.processing.currentStep > step) {
+                        return 'bg-green-500 text-white';
+                    } else if (this.processing.currentStep === step) {
+                        return 'bg-indigo-500 text-white';
+                    } else {
+                        return 'bg-gray-200 text-gray-500';
+                    }
+                },
+                getStatusText(status) {
+                    const map = {
+                        'pending': '等待中',
+                        'converting': '转换图片',
+                        'analyzing': 'AI分析中',
+                        'done': '完成'
+                    };
+                    return map[status] || status;
+                },
+                async checkStatus() {
+                    await Promise.all([
+                        this.checkStepStatus(),
+                        this.checkCatiaStatus()
+                    ]);
+                },
+                async checkStepStatus() {
+                    this.stepStatus.loading = true;
+                    try {
+                        const res = await axios.get(`${API_BASE}/api/step/status`);
+                        this.stepStatus = {
+                            loading: false,
+                            available: res.data.available,
+                            mode: res.data.mode || ''
+                        };
+                    } catch (e) {
+                        this.stepStatus = {
+                            loading: false,
+                            available: false,
+                            mode: ''
+                        };
+                    }
+                },
+                async checkCatiaStatus() {
+                    this.catiaStatus.loading = true;
+                    try {
+                        const res = await axios.get(`${API_BASE}/api/catia/status`);
+                        this.catiaStatus = {
+                            loading: false,
+                            connected: res.data.status === 'ok' && res.data.catia_connected,
+                            serviceUrl: res.data.service_url
+                        };
+                    } catch (e) {
+                        this.catiaStatus = {
+                            loading: false,
+                            connected: false,
+                            serviceUrl: ''
+                        };
+                    }
+                },
+                async extractWithCatia() {
+                    if (!this.currentProject) return;
+
+                    this.catiaExtracting = true;
+                    try {
+                        const res = await axios.post(
+                            `${API_BASE}/api/projects/${this.currentProject.id}/catia-extract`
+                        );
+
+                        // 更新零件数据
+                        this.currentProject.parts = res.data.parts;
+                        alert(res.data.message);
+
+                    } catch (e) {
+                        alert('CATIA提取失败: ' + (e.response?.data?.detail || e.message));
+                    } finally {
+                        this.catiaExtracting = false;
+                    }
+                },
+                async loadProjects() {
+                    try {
+                        const res = await axios.get(`${API_BASE}/api/projects`);
+                        this.projects = res.data;
+                    } catch (e) {
+                        console.error('加载项目列表失败', e);
+                    }
+                },
+                async loadProject(id) {
+                    try {
+                        const res = await axios.get(`${API_BASE}/api/projects/${id}`);
+                        this.currentProject = res.data;
+                    } catch (e) {
+                        alert('加载项目失败');
+                    }
+                },
+                handleDrop(e) {
+                    this.isDragging = false;
+                    const files = e.dataTransfer.files;
+                    this.uploadFiles(files);
+                },
+                handleFileSelect(e) {
+                    const files = e.target.files;
+                    this.uploadFiles(files);
+                },
+                async uploadFiles(files) {
+                    if (!files.length) return;
+
+                    // 过滤只保留支持的文件类型
+                    const validExtensions = ['.pdf', '.sldprt', '.sldasm', '.step', '.stp'];
+                    const validFiles = Array.from(files).filter(file => {
+                        const ext = file.name.toLowerCase().slice(file.name.lastIndexOf('.'));
+                        return validExtensions.includes(ext);
+                    });
+
+                    if (validFiles.length === 0) {
+                        alert('请选择包含 .PDF, .STEP, .SLDPRT, .SLDASM 文件的文件夹');
+                        return;
+                    }
+
+                    // 分类文件
+                    const pdfFiles = validFiles.filter(f => f.name.toLowerCase().endsWith('.pdf'));
+                    const stepFiles = validFiles.filter(f =>
+                        f.name.toLowerCase().endsWith('.step') ||
+                        f.name.toLowerCase().endsWith('.stp')
+                    );
+                    const cadFiles = validFiles.filter(f =>
+                        f.name.toLowerCase().endsWith('.sldprt') ||
+                        f.name.toLowerCase().endsWith('.sldasm')
+                    );
+
+                    // 初始化进度显示
+                    this.processing = {
+                        active: true,
+                        currentStep: 1,
+                        aiMessage: '开始处理您的文件...',
+                        files: {
+                            total: validFiles.length,
+                            progress: 0
+                        },
+                        step: {
+                            files: stepFiles.map(f => ({ name: f.name, status: 'pending', result: '' }))
+                        },
+                        pdf: {
+                            files: pdfFiles.map(f => ({ name: f.name, status: 'pending', progress: 0, result: null }))
+                        }
+                    };
+
+                    const formData = new FormData();
+                    for (const file of validFiles) {
+                        formData.append('files', file);
+                    }
+
+                    try {
+                        // 步骤1: 上传文件
+                        this.processing.aiMessage = '📤 正在上传文件到服务器...';
+
+                        const uploadPromise = axios.post(`${API_BASE}/api/upload`, formData, {
+                            headers: { 'Content-Type': 'multipart/form-data' },
+                            onUploadProgress: (e) => {
+                                this.processing.files.progress = Math.round((e.loaded / e.total) * 100);
+                            }
+                        });
+
+                        // 模拟进度更新（因为后端是同步处理的）
+                        this.simulateProgress(pdfFiles, cadFiles);
+
+                        const res = await uploadPromise;
+
+                        // 完成
+                        this.processing.currentStep = 4;
+                        this.processing.aiMessage = '✅ 分析完成！正在生成BOM清单...';
+
+                        await this.sleep(500);
+
+                        this.currentProject = res.data;
+                        this.processing.active = false;
+
+                        await this.loadProjects();
+
+                    } catch (e) {
+                        this.processing.aiMessage = '❌ 处理失败: ' + (e.response?.data?.detail || e.message);
+                        await this.sleep(2000);
+                        this.processing.active = false;
+                    }
+                },
+                async simulateProgress(pdfFiles, cadFiles) {
+                    // 模拟STEP处理进度
+                    if (this.processing.step?.files?.length > 0) {
+                        await this.sleep(500);
+                        this.processing.currentStep = 2;
+                        this.processing.aiMessage = '📐 pythonOCC正在解析STEP文件...';
+
+                        for (let i = 0; i < this.processing.step.files.length; i++) {
+                            this.processing.step.files[i].status = 'processing';
+                            await this.sleep(800);
+                            this.processing.step.files[i].status = 'done';
+                            this.processing.step.files[i].result = '尺寸已提取';
+                        }
+                    }
+
+                    // 模拟PDF处理进度
+                    if (pdfFiles.length > 0) {
+                        await this.sleep(500);
+                        this.processing.currentStep = 3;
+                        this.processing.aiMessage = '🔍 AI正在识别图纸信息...';
+
+                        for (let i = 0; i < this.processing.pdf.files.length; i++) {
+                            const pdf = this.processing.pdf.files[i];
+
+                            pdf.status = 'converting';
+                            await this.sleep(300);
+
+                            pdf.status = 'analyzing';
+                            for (let p = 0; p <= 100; p += 20) {
+                                pdf.progress = p;
+                                await this.sleep(200);
+                            }
+
+                            pdf.status = 'done';
+                            // 实际结果从后端获取，此处仅显示处理完成状态
+                        }
+                    }
+                },
+                sleep(ms) {
+                    return new Promise(resolve => setTimeout(resolve, ms));
+                },
+                async savePart(index) {
+                    if (!this.currentProject) return;
+
+                    try {
+                        await axios.put(
+                            `${API_BASE}/api/projects/${this.currentProject.id}/parts`,
+                            { parts: this.currentProject.parts }
+                        );
+                        // 可以显示保存成功提示
+                    } catch (e) {
+                        alert('保存失败');
+                    }
+                },
+                async exportExcel() {
+                    if (!this.currentProject) return;
+
+                    try {
+                        const res = await axios.get(
+                            `${API_BASE}/api/projects/${this.currentProject.id}/export?format=excel`,
+                            { responseType: 'blob' }
+                        );
+
+                        const url = window.URL.createObjectURL(new Blob([res.data]));
+                        const link = document.createElement('a');
+                        link.href = url;
+                        link.download = `${this.currentProject.name}_BOM清单.xlsx`;
+                        link.click();
+                        window.URL.revokeObjectURL(url);
+
+                    } catch (e) {
+                        alert('导出失败');
+                    }
+                },
+                async deleteProject(id) {
+                    if (!confirm('确定删除此项目?')) return;
+
+                    try {
+                        await axios.delete(`${API_BASE}/api/projects/${id}`);
+                        this.projects = this.projects.filter(p => p.id !== id);
+                    } catch (e) {
+                        alert('删除失败');
+                    }
+                },
+                formatDate(dateStr) {
+                    if (!dateStr) return '';
+                    const date = new Date(dateStr);
+                    return date.toLocaleString('zh-CN');
+                },
+                // 项目名称编辑
+                startEditName() {
+                    this.editNameValue = this.currentProject.name;
+                    this.editingName = true;
+                    this.$nextTick(() => {
+                        this.$refs.nameInput?.focus();
+                    });
+                },
+                async saveProjectName() {
+                    if (!this.editNameValue.trim()) {
+                        alert('项目名称不能为空');
+                        return;
+                    }
+                    try {
+                        const res = await axios.put(
+                            `${API_BASE}/api/projects/${this.currentProject.id}`,
+                            { name: this.editNameValue.trim() }
+                        );
+                        this.currentProject.name = res.data.name;
+                        this.editingName = false;
+                        // 更新历史列表中的名称
+                        const proj = this.projects.find(p => p.id === this.currentProject.id);
+                        if (proj) proj.name = res.data.name;
+                    } catch (e) {
+                        alert('修改名称失败: ' + (e.response?.data?.detail || e.message));
+                    }
+                },
+                cancelEditName() {
+                    this.editingName = false;
+                    this.editNameValue = '';
+                },
+                // 根据尺寸计算表面积 (mm² -> m²)
+                calculateArea(length, width, height) {
+                    if (!length || !width || !height) return 0;
+                    // 长方体表面积 = 2*(长*宽 + 长*高 + 宽*高)
+                    const areaMm2 = 2 * (length * width + length * height + width * height);
+                    return areaMm2 / 1000000; // mm² -> m²
+                },
+                // 获取零件显示的面积（优先用已有值，否则计算）
+                getPartArea(part) {
+                    if (part.area) return part.area;
+                    return this.calculateArea(part.length, part.width, part.height);
+                },
+                // 自动填充面积
+                autoFillArea(part) {
+                    if (part.length && part.width && part.height && !part.area) {
+                        part.area = parseFloat(this.calculateArea(part.length, part.width, part.height).toFixed(6));
+                    }
+                }
+            }
+        });
+
+        app.mount('#app');
+    </script>
+</body>
+</html>
