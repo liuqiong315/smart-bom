@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+env/
+
+# 环境与密钥
+.env
+*.key
+*.pem
+
+# 运行时数据
+*.db
+*.sqlite3
+logs/
+*.log
+uploads/
+data/*.xlsx
+backend/data/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/

@@ -1,0 +1,50 @@
+# ========== Web框架 ==========
+fastapi>=0.109.0
+uvicorn>=0.27.0
+python-multipart>=0.0.6
+pydantic>=2.5.0
+
+# Flask (用于STEP和CATIA微服务)
+flask>=3.0.0
+werkzeug>=3.0.0
+
+# ========== 数据库 ==========
+sqlalchemy>=2.0.0
+
+# ========== AI服务 (阿里云百炼/Qwen) ==========
+openai>=1.10.0
+
+# ========== 文件处理 ==========
+# PDF处理
+pymupdf>=1.23.0
+
+# Excel处理
+openpyxl>=3.1.0
+
+# ========== HTTP客户端 ==========
+httpx[socks]>=0.26.0
+
+# ========== 配置管理 ==========
+python-dotenv>=1.0.0
+
+# ========== CAD/3D文件处理 (可选，根据环境安装) ==========
+# ⚠️ pythonOCC - 用于解析STEP文件
+# 注意：pythonOCC需要通过conda安装，pip安装可能有问题
+# 推荐安装方式: conda install -c conda-forge pythonocc-core
+# pythonocc-core>=7.7.0
+
+# ⚠️ pycatia - 用于CATIA集成 (仅Windows)
+# 注意：需要安装CATIA V5，且仅在Windows上可用
+# pycatia>=0.5.0
+
+# ========== 开发依赖 (可选) ==========
+# 代码格式化
+# black>=24.0.0
+# isort>=5.13.0
+
+# 类型检查
+# mypy>=1.8.0
+
+# 测试
+# pytest>=8.0.0
+# pytest-asyncio>=0.23.0
